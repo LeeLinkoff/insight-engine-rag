@@ -144,7 +144,6 @@ jobs:
         if: steps.check_key.outputs.has_key == 'true'
         env:
           OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          PORT: 3001
         # ============================================================
         # IMPORTANT: setsid and < /dev/null are required for local runs
         # under act. Do not simplify this back to plain `nohup ... &`.
@@ -173,12 +172,17 @@ jobs:
         # up as a vague health check timeout.
         # ============================================================
         run: |
+          PORT=$(node -e 'const s=require("node:net").createServer(); s.on("error",e=>{console.error(e);process.exit(1)}); s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close()});')
+          [ "$PORT" -ne 3001 ] || { echo "Test port must not be 3001"; exit 1; }
+          export PORT
+
           setsid nohup node server.js > server.log 2>&1 < /dev/null &
           echo $! > server.pid
           sleep 2
           ls -la server.log server.pid
           if kill -0 "$(cat server.pid)" 2>/dev/null; then
             echo "Server process is alive (pid $(cat server.pid))"
+            echo "EVAL_BASE_URL=http://127.0.0.1:$PORT" >> "$GITHUB_ENV"
           else
             echo "Server process is NOT running. Log follows:"
             cat server.log
@@ -190,7 +194,7 @@ jobs:
         run: |
           for i in $(seq 1 20); do
             echo "Health check attempt $i of 20"
-            if curl -sf http://127.0.0.1:3001/api/health > /dev/null; then
+            if curl -sf "${EVAL_BASE_URL}/api/health" > /dev/null; then
               echo "Server is up"
               exit 0
             fi
@@ -220,7 +224,7 @@ jobs:
       - name: Ingest content for the eval harness
         if: steps.check_key.outputs.has_key == 'true'
         run: |
-          RESPONSE=$(curl -s -X POST http://127.0.0.1:3001/api/ingest-urls \
+          RESPONSE=$(curl -s -X POST "${EVAL_BASE_URL}/api/ingest-urls" \
             -H "Content-Type: application/json" \
             -d '{"urls":["https://en.wikipedia.org/wiki/Return_policy"]}')
           echo "Ingest response: $RESPONSE"
@@ -237,14 +241,10 @@ jobs:
 
       - name: Load fixed evaluation documents
         if: steps.check_key.outputs.has_key == 'true'
-        env:
-          EVAL_BASE_URL: http://127.0.0.1:3001
         run: node ../tests/load-eval-docs.cjs
 
       - name: Run 11-case eval harness
         if: steps.check_key.outputs.has_key == 'true'
-        env:
-          EVAL_BASE_URL: http://127.0.0.1:3001
         run: node evals.js
 
       - name: Show server log on failure

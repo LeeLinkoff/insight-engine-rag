@@ -101,7 +101,7 @@ facts/companies and document prompt injection.
 1. Start the server: `node server.js`
 2. From `backend/`, run `node ../tests/load-eval-docs.cjs`. This posts fixed IDs and text to `/api/ingest` and fails if ingestion did not add the documents.
 3. Load `https://en.wikipedia.org/wiki/Return_policy` through `POST /api/ingest-urls` with `{"urls":["https://en.wikipedia.org/wiki/Return_policy"]}`. Keep this integration case separate from the stable fixture facts; website/network failures should remain visible.
-4. Run `node evals.js`. CI performs both ingestion steps before running all 11 cases. Live runs make paid OpenAI calls; ordinary `node --test tests/*.test.cjs` regressions use mocks.
+4. Run `node evals.js`. CI performs both ingestion steps before running all 11 cases. Live runs make paid OpenAI calls; ordinary `node --test tests/*.test.cjs` regressions use mocks.  CI selects an available temporary port, passes its URL to health checks and evals, then stops the test server. Normal application ports remain fixed at 3001.
 
 `POST /api/query` accepts optional `moderation_enabled` (boolean, default `true`).
 The response includes `safety.enabled` and `safety.checked`. When enabled but
