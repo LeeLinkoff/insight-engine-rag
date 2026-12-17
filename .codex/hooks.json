@@ -1,0 +1,50 @@
+{
+  "description": "Registration only. All project policy and implementation lives in ai/codex_openai/.",
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require('node:child_process').execFileSync(process.execPath,[require('node:path').join(require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(),'ai/codex_openai/hook.cjs')],{stdio:'inherit'})\"",
+            "timeout": 30,
+            "additionalContextLimit": 2500
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require('node:child_process').execFileSync(process.execPath,[require('node:path').join(require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(),'ai/codex_openai/hook.cjs')],{stdio:'inherit'})\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require('node:child_process').execFileSync(process.execPath,[require('node:path').join(require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(),'ai/codex_openai/hook.cjs')],{stdio:'inherit'})\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node -e \"require('node:child_process').execFileSync(process.execPath,[require('node:path').join(require('node:child_process').execFileSync('git',['rev-parse','--show-toplevel'],{encoding:'utf8'}).trim(),'ai/codex_openai/hook.cjs')],{stdio:'inherit'})\"",
+            "timeout": 180
+          }
+        ]
+      }
+    ]
+  }
+}

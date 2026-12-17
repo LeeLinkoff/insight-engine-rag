@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "pairedBackendModules": ["server", "evals", "highlight-safe", "swagger-spec"],
+  "commandRules": [
+    {
+      "pattern": "(?:^|[;&|\\r\\n])\\s*(?:&\\s*)?(?:git|git\\.exe)\\s+(?:-[Cc]\\s+[^;&|\\r\\n]+?\\s+)*reset\\b[^;&|\\r\\n]*--hard\\b",
+      "reason": "Hard resets can discard user work. Use a targeted edit or obtain authorization for a transparent policy exception."
+    },
+    {
+      "pattern": "(?:^|[;&|\\r\\n])\\s*(?:&\\s*)?(?:git|git\\.exe)\\s+(?:-[Cc]\\s+[^;&|\\r\\n]+?\\s+)*clean\\b[^;&|\\r\\n]*(?:--force\\b|-[a-z]*f[a-z]*\\b)",
+      "reason": "Forced Git clean can delete untracked user files."
+    },
+    {
+      "pattern": "(?:^|[;&|\\r\\n])\\s*(?:&\\s*)?(?:git|git\\.exe)\\s+(?:-[Cc]\\s+[^;&|\\r\\n]+?\\s+)*push\\b[^;&|\\r\\n]*(?:--force(?:-with-lease)?\\b|-[a-z]*f[a-z]*\\b|(?:^|\\s)\\+[^\\s]+)",
+      "reason": "History-rewriting pushes require an explicit, reviewed exception."
+    },
+    {
+      "pattern": "(?:^|[;&|\\r\\n])\\s*(?:&\\s*)?(?:git|git\\.exe)\\s+[^;&|\\r\\n]*(?:--no-verify\\b|core\\.hooksPath\\s*=)",
+      "reason": "Do not bypass Git validation or replace its hook path through command overrides."
+    }
+  ]
+}

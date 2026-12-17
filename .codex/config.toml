@@ -1,0 +1,6 @@
+# Project-local temporary-file defaults only. No global configuration changes.
+# Regenerate deliberately if this checkout moves to another absolute path.
+[shell_environment_policy.set]
+TEMP = "F:/Projects/AI_React_Node_Web_Searches/insight-engine-rag/ai/codex_openai/.local/tmp"
+TMP = "F:/Projects/AI_React_Node_Web_Searches/insight-engine-rag/ai/codex_openai/.local/tmp"
+TMPDIR = "F:/Projects/AI_React_Node_Web_Searches/insight-engine-rag/ai/codex_openai/.local/tmp"
