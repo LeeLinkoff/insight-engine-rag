@@ -28,6 +28,39 @@ Application tests belong in the root `tests/` folder, and code checks belong in
 - Before editing, inspect Git status and relevant code. Identify the requested
   result, affected files, and checks. Keep that explanation short.
 
+## Scope, simplicity, and review discipline
+
+- Before implementation, briefly state the exact files and behavior to change.
+  Work in small, reviewable pieces. A suggestion or discussion is not approval
+  to implement it; honor requests to explain or propose an approach first.
+- Prefer the smallest fix within the existing design. Do not add dependencies,
+  frameworks, abstractions, endpoints, infrastructure, or broad test/workflow
+  expansion merely because they seem useful. If the requested result needs one,
+  explain the necessity, tradeoff, affected files and simpler alternative, and
+  obtain explicit approval before introducing it.
+- Do not introduce frontend/backend filesystem dependencies or make one
+  independently packaged component require another component's source files
+  without explicit approval. Check actual build boundaries before proposing
+  shared code. Do not conceal a new dependency behind deployment workarounds.
+- Keep the requested correction separate from optional improvements. Do not
+  broaden a fix to compensate for an earlier design mistake; disclose the
+  mistake and propose the narrow correction before making further changes.
+- Never edit a script, wrapper or workflow while it is running. When the user
+  is testing affected files, establish that their run has finished before
+  editing them. Do not announce files ready to run while still changing them.
+- Match rollback scope precisely: unstaged edits, staged edits and commits are
+  different requests. Do not propose history rollback for a request to discard
+  local unstaged changes. Clarify only genuine ambiguity and preserve unrelated
+  files, ignored settings and commits outside the explicitly authorized scope.
+- Report evidence precisely: identify what was tested, in which environment,
+  and what remains unverified. A local build is not proof of container packaging,
+  runtime behavior or deployment. Distinguish working files from committed files
+  and local fixes from changes available to GitHub or the live server.
+- Before finishing, review the diff for this task and remove only accidental
+  changes introduced by this task. Stop at the requested outcome. Never claim
+  that instructions, hooks or a test suite guarantee full compliance or catch
+  every error.
+
 ## Structural refactors require explicit user consent
 
 - A bug fix, feature, test, documentation audit, or request to improve code does
