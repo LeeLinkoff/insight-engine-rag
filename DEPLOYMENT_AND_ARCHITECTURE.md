@@ -1,6 +1,8 @@
 # RAG MVP VPS Deployment and Architecture
 
-This project was built and tested locally first. Getting it running on a VPS required dealing with system library issues, an unusable native Node installation, Apache reverse proxying, and separating build-time vs run-time environments. This document covers exactly what was needed to make the app work reliably on the VPS.
+This project was built and tested locally first. The original Bluehost VPS had system library issues and an unusable native Node installation, which led to Docker-based builds and backend hosting. The app has since migrated to Linode and retains that deployment approach.
+
+**Docker is optional for the application, but required by the current deployment workflow.** On a compatible Node installation, the backend can run with `npm start` from `backend/`, and the frontend can run with `npm run dev` or build with `npm run build` from `frontend/`, after installing dependencies and configuring the environment. The workflow in `.github/workflows/deploy.yml` explicitly uses Docker for the backend runtime and the VPS frontend build. Running production directly with Node would require adapting deployment and process startup; it is not a switch in the existing workflow.
 
 **Note:** the process below was originally fully manual. It's now automated by `.github/workflows/deploy.yml` (see the project README's "Continuous Integration & Deployment" section), which runs these same steps via SSH on every push to `main`, after first verifying the frontend builds cleanly on GitHub's own runner. This document remains accurate as a reference for what the pipeline actually does under the hood, and as a manual fallback if the pipeline itself needs debugging.
 
@@ -12,14 +14,14 @@ This project was built and tested locally first. Getting it running on a VPS req
 
 ## 1.1 Connecting to the VPS
 
-All commands in this document must be run from an active SSH session on the VPS.
+The deployment shell commands in Part 1 are Bash commands for an SSH session on the VPS, except where local connection setup or GitHub settings are explicitly discussed. They are reference instructions, not commands executed by reading this document.
 
 ### PuTTY (Windows)
 - Host: 172.239.135.228
 - User: lee
 - Port: 22
 
-Root SSH login is disabled. `lee` has `sudo` and is in the `docker` group.
+The recorded migration configuration disables root SSH login and gives `lee` sudo and Docker-group access. These host/user paths and server settings are documented deployment assumptions, not a fresh inspection of the live VPS; verify them when provisioning or changing servers.
 
 ### Verify you are in the right place
 
@@ -38,7 +40,7 @@ Use SFTP (FileZilla or WinSCP) to upload source files before running any build c
 | `frontend/` | `$PROJECT/frontend/` |
 | `backend/` | `$PROJECT/backend/` |
 
-Do not upload `node_modules/`, `dist/`, or `.env`. These are either built on the VPS or must be created manually.
+Do not upload local `node_modules/`, `dist/`, or real environment files. Dependencies/builds are produced on the VPS; automated deployment writes the backend `.env` from GitHub Secrets and the frontend production API setting before building. Manual fallback deployments must supply the equivalent configuration. Placeholder `.env.template` files may be uploaded with source.
 
 **Also never uploaded:** `dev_scripts/` and `dev_reports/`. Both are local-only developer tooling (batch scripts for local dev/build/Docker/git workflows, and their output reports), not part of the deployed application.
 
@@ -54,7 +56,7 @@ Replace the path with wherever you uploaded the repo on the VPS:
 
     export PROJECT=/opt/rag
 
-**Must use `export`.** Plain `PROJECT=/opt/rag` works only in the current shell and breaks subprocesses. `set PROJECT=/opt/rag` is csh/tcsh syntax and does nothing in bash. Commands will fail with silent path errors.
+Use `export` so child processes can also read `PROJECT` from their environment. A plain `PROJECT=/opt/rag` assignment still works for paths expanded by the current Bash shell; it is not automatically exported to children. `set PROJECT=/opt/rag` is not Bash assignment syntax.
 
 All commands in this document use `$PROJECT` so nothing else needs to change.
 
@@ -70,8 +72,10 @@ All commands in this document use `$PROJECT` so nothing else needs to change.
 Inside the container:
 
     npm install
-    npm run build
+    VITE_API_BASE= npm run build
     exit
+
+The explicitly empty API value matches the current production setup and takes precedence over loaded environment files for this build. If an existing production configuration already provides that value, the build can use it; this command makes the requirement explicit without overwriting environment files.
 
 This writes the production build to `$PROJECT/frontend/dist/` on the VPS filesystem via the mounted volume. The container is discarded after exit. The `dist/` folder stays on disk.
 
@@ -110,23 +114,25 @@ The UI should load. If it appears blank or broken, check that `vite.config.js` h
 
     curl http://127.0.0.1:3001/api/health
 
-Must return JSON:
+A fresh, empty-store server returns JSON like:
 
     {"ok":true,"chunks":0,"sources":{}}
 
 `chunks:0` is expected on a fresh start. Content is loaded at runtime when the user clicks Load Page in the UI.
 
+`ok:true` verifies that the process is responding; `/api/health` does not call OpenAI and cannot validate the API key or model access.
+
 ### Step 3: Verify backend through Apache end-to-end
 
     curl https://leelinkoff.com/api/health
 
-Must return the same JSON as above. If this fails but the direct curl in Step 2 succeeded, the Apache proxy configuration has an issue.
+Expect `ok:true` and the current store counts. If the direct check succeeds but the public check fails, investigate Apache/TLS/proxy routing. These checks establish availability, not answer quality or API-key validity.
 
 ---
 
 ## 1.6 Rotating the OpenAI API Key
 
-**This is now automated.** Rotate the key in exactly one place, the `OPENAI_API_KEY` GitHub Actions repository secret (Settings → Secrets and variables → Actions). The next push to `main` (or a manual `workflow_dispatch` run) writes the new key into `/opt/rag/backend/.env` on the VPS and restarts the container automatically, see the "Write backend .env from GitHub Secrets" step in `.github/workflows/deploy.yml`.
+**Key distribution is automated; creating/replacing the key is still manual.** Create the replacement key and update the `OPENAI_API_KEY` GitHub Actions repository secret (Settings → Secrets and variables → Actions). The next push to `main` or manual `workflow_dispatch` writes that configured key into `/opt/rag/backend/.env` and restarts the container. The workflow does not create or revoke OpenAI keys. Local development configuration is separate and must be updated separately if it should use the replacement key.
 
 **Do not edit `/opt/rag/backend/.env` directly on the VPS.** That step in the pipeline overwrites the file on every deploy, so a manual edit only lasts until the next push, and creates a false sense that the key was rotated when it will silently revert.
 
@@ -152,7 +158,7 @@ Update the `OPENAI_API_KEY` line. Save and exit (`Ctrl+O`, `Enter`, `Ctrl+X`).
 
     curl http://127.0.0.1:3001/api/health
 
-Must return `{"ok":true,"chunks":0,"sources":{}}`. If it does, the container is up and using the new key.
+Expect `ok:true`; an empty store after restart reports `chunks:0`. This confirms availability only. Before retiring the old key, perform an explicitly authorized small ingestion/query using the replacement key to verify the required OpenAI services. That check incurs API usage; the health endpoint alone does not prove that the key is valid.
 
 **Reminder:** this manual change will be overwritten on the next automated deploy. If you rotate the key this way, also update the `OPENAI_API_KEY` GitHub secret to match, or the next push will revert it.
 
@@ -172,56 +178,51 @@ Without this, all asset paths will be wrong and the app will appear blank or bro
 
 ---
 
-## 2.1 VPS Environment Reality
+## 2.1 Original Bluehost Constraints and Current Deployment Choice
 
-The original VPS had:
+The original Bluehost VPS had:
 
 * A broken and extremely old Node environment
 * Missing shared libraries such as `libbrotlidec.so.1`
 * No ability to run modern Node or build JS projects natively
 
-Conclusion: Node must never run directly on the host. Everything Node-related must be containerized.
+Docker provided a working, isolated Node environment on that host. These are historical reasons for the deployment choice, not a restriction in the app or proof that the current Linode host cannot run Node.
 
-Docker becomes mandatory, not optional.
+The current workflow retains Docker for repeatable backend hosting and frontend builds. The same application can also run directly on a compatible Node installation; a production setup that chooses that route must supply its own process startup and adapt the Docker-specific workflow steps.
 
 ---
 
 ## 2.2 Frontend Architecture
 
-The frontend is a React/Vite app. It is built inside Docker, so the VPS host needs no Node install.
+The frontend is a React/Vite app. The current VPS deployment builds it inside Docker, so that build does not require Node installed on the VPS host. It can also be built directly with Node/npm on a compatible machine.
 
-Instead, a throwaway Docker container is used as a build environment. The frontend source directory is mounted into the container as a volume. When `npm run build` writes the `dist/` output, it writes directly to the VPS filesystem through the mount. The container exits and is discarded, but the `dist/` folder remains on disk.
+In the current workflow, a throwaway Docker container provides the build environment. The frontend source directory is mounted into the container as a volume. When `npm run build` writes the `dist/` output, it writes directly to the VPS filesystem through the mount. The container exits and is discarded, but the `dist/` folder remains on disk.
 
 This means:
 
 * The container provides the Node runtime and build tools
 * The VPS filesystem provides persistent storage
-* No Node ever runs on the VPS host directly
+* This frontend build uses Node inside the container rather than relying on a host Node installation
 
 ### Frontend directory structure on VPS
 
     $PROJECT/frontend/
       src/
-        App.jsx                    <- Owns shared state and backend calls (ingestUrl, getHealth, runQuery)
+        App.jsx                    <- Shared state and main/highlight view selection
         App.css
         main.jsx
-        AboutCard.jsx
-        PageUrlCard.jsx
-        RoutingErrorNotice.jsx     <- Shown if VITE_API_BASE is misconfigured
-        HighlighterTab.jsx
-        AskQuestionTab.jsx
-        AnswerCard.jsx              <- Renders the safety and source-diversity warnings
-        SourcesCard.jsx
-        HighlightedPreviewCard.jsx
-        SystemCheckDialog.jsx
-        HowItWorksDialog.jsx
-        InstructionSection.jsx
-        InstructionStep.jsx
+        api/                       <- Requests, page readers, snapshots and diagnostics
+        components/                <- Forms, answers, source previews and dialogs
+          HighlightPage.jsx        <- Sandboxed saved-page highlighting
+          SafetyCheckSetting.jsx   <- Default-on moderation control and explanation
+          RelevanceHelp.jsx        <- Per-section score explanation
       dist/             <- Vite build output (generated by Docker build step)
       package.json
       vite.config.js
 
 The frontend uses Radix UI primitives (`@radix-ui/react-tabs`, `@radix-ui/react-dialog`) for the tabbed interface and dialogs, pulled in as normal npm dependencies, so no changes to the build process are required, `npm install && npm run build` picks them up the same as any other dependency.
+
+See the [complete file tree in README.md](README.md#project-files-and-structure) for all current components and tests.
 
 ### Apache serves static files from
 
@@ -231,7 +232,7 @@ The frontend uses Radix UI primitives (`@radix-ui/react-tabs`, `@radix-ui/react-
 
 ## 2.3 Backend Architecture
 
-The backend is a Node.js/Express server that runs exclusively inside Docker. The VPS host never executes Node directly.
+The backend is a Node.js/Express server. The current deployment runs it inside Docker, independently of the host Node installation. The same `server.js` entry point can run directly with `npm start` on a compatible Node installation with its dependencies and environment configured.
 
 ### Dockerfile
 
@@ -254,7 +255,7 @@ The backend is a Node.js/Express server that runs exclusively inside Docker. The
 
 Note: Never commit `.env`. It must be in `.gitignore`. The deploy pipeline writes it automatically on every deploy from the `OPENAI_API_KEY` GitHub secret (see 1.6).
 
-**Note on the safety/moderation guardrails:** the moderation check run on every generated answer uses OpenAI's moderation endpoint under the same `OPENAI_API_KEY` already configured above. No additional environment variables, credentials, or deployment steps are required to support it.
+**Note on safety/moderation:** the additional content check is enabled by default and uses OpenAI's moderation endpoint under the same backend `OPENAI_API_KEY`. Users can deliberately skip it for a question, which labels the answer unchecked. When enabled, flagged answers or unavailable checks withhold the generated answer. No extra credentials or deployment steps are required.
 
 ### How Docker image and container relate
 
@@ -272,7 +273,7 @@ Apache fronts the domain and forwards all `/api/*` requests to the backend conta
 Two reasons this architecture was chosen:
 
 * No CORS problems: the frontend and API appear to the browser as the same origin, eliminating cross-origin request blocks.
-* No port exposure: the backend container only listens on `127.0.0.1:3001` and is never directly reachable from the public internet. Apache is the only public-facing entry point.
+* The workflow publishes container port 3001 on host loopback (`127.0.0.1:3001`), so this Docker port mapping does not expose it on public interfaces. Apache provides the intended public API entry point.
 
 ### Config file location
 
@@ -297,17 +298,24 @@ The `/api/` path is preserved because the backend serves its routes under `/api/
 
 ## 2.5 API Routing Rule
 
-The frontend never talks to the Docker container directly. All API calls use relative paths:
+In production, the frontend uses an explicitly empty `VITE_API_BASE=` so app API requests go to Apache on the same origin. Apache forwards `/api/*` to the backend container at `127.0.0.1:3001`. These are the routes used by the current UI:
 
-    fetch('/api/ingest-urls')
-    fetch('/api/query')
-    fetch('/api/health')
+    GET    /api/page?url=...       Read page HTML and text without model calls
+    GET    /api/page-details?id=...  Read retained diagnostic details
+    POST   /api/ingest             Index the retrieved text
+    POST   /api/query              Generate an answer from matching sections
+    GET    /api/health             Check backend health
+    DELETE /api/clear              Clear the document store
 
-Apache intercepts all `/api/*` requests and proxies them to the backend container at `127.0.0.1:3001`.
+The reader tries the server first, then permitted direct browser reads; ordinary Wikipedia articles also have a public HTML API fallback. Those fallback requests go from the browser to the external website, outside Apache's `/api` proxy. Cross-origin restrictions or website blocks may prevent access.
+
+Highlighted previews use `/mvps/rag/?view=highlight` and a saved snapshot with the marker script inside a sandboxed iframe. They retrieve the page again through the shared reader if the snapshot is unavailable.
+
+**Compatibility endpoints are still implemented:** `POST /api/ingest-urls` and `GET /api/highlight-proxy`. The current UI no longer calls them, but CI still uses `/api/ingest-urls` to ingest Wikipedia for the live eval suite. They have not been removed or disabled.
 
 This gives:
 
-* No CORS problems
+* Same-origin app API requests in production; direct external browser reads still require the website to permit them
 * No port exposure
 * Identical frontend behavior locally (via Vite proxy) and on VPS (via Apache proxy)
 * Clean separation between static file serving and API handling
@@ -315,6 +323,8 @@ This gives:
 ---
 
 ## 2.6 Final Architecture Diagram
+
+See the [current architecture image](architecture.png) for the UI flow, retrieval fallbacks, optional moderation and compatibility endpoints. The deployment topology is:
 
     Browser
       |
@@ -340,9 +350,10 @@ This gives:
 ## 2.7 Security Notes
 
 * `OPENAI_API_KEY` must stay in `.env` and never be committed to the repository. Always verify `.env` is in `.gitignore` before any `git push`.
-* No rate limiting is currently implemented on `/api/ingest-urls` or `/api/query`. For a public MVP this means anyone who finds the endpoint can run up OpenAI API costs. Add rate limiting before any production hardening.
-* Deploy and SSH run as the non-root user `lee`. Root SSH login is disabled. Note that `lee` is in the `docker` group, which is effectively root-equivalent on the host, so the GitHub deploy key carries that level of access.
-* The backend container binds to `127.0.0.1:3001`, not `0.0.0.0:3001`. This means port 3001 is not reachable from the public internet. Only Apache can reach it locally. Do not change this binding.
+* Git ignore rules do not control Docker's build context. The current Dockerfile uses `COPY . .` and the backend has no `.dockerignore`; the deployment writes `.env` before building, so that file can be copied into the image as well as supplied through `--env-file`. Do not describe the current image as excluding secrets. Adding build-context exclusions is separate packaging work; this documentation review does not change the Dockerfile or deployment.
+* No request rate limit is currently implemented on the model-calling `/api/ingest`, `/api/ingest-urls` or `/api/query` routes. The page reader's concurrency limits and website cooldowns do not limit model usage. For a public MVP, anyone who finds those routes can incur OpenAI API costs; production hardening should address that separately.
+* The recorded Linode setup uses `lee`, disables root SSH login and grants Docker-group access, which is effectively root-equivalent on the host. The workflow takes its SSH user from `VPS_USER`; this local review does not inspect that secret or recheck the server's current user/group/SSH configuration.
+* The Docker command publishes port 3001 on host `127.0.0.1`, rather than all host interfaces. Apache and other local host processes can reach that port. This describes the checked-in mapping, not an independent network audit of the VPS.
 
 ---
 
@@ -350,19 +361,13 @@ This gives:
 
 Type-checked TypeScript versions of the backend exist alongside the JavaScript originals (`server.ts`, `evals.ts`, `highlight-safe.ts`, `swagger-spec.ts`), and compile cleanly under `strict: true`. **Production still deploys the plain JavaScript files** (`server.js` via the Dockerfile's `CMD ["node", "server.js"]`); the TypeScript versions are not currently built or run on the VPS.
 
-If the backend is ever switched to run from the TypeScript source, the Dockerfile needs two changes:
+Switching production to compiled TypeScript is future work, not a two-line Dockerfile change:
 
-    FROM node:20-alpine
-    WORKDIR /app
-    COPY package.json package-lock.json tsconfig.json ./
-    RUN npm install
-    COPY . .
-    RUN npx tsc
-    CMD ["node", "dist/server.js"]
-
-* `npm install` (not `--omit=dev`) since `typescript` and the `@types/*` packages are devDependencies needed to compile.
-* `RUN npx tsc` added as a build step before the container starts, compiling to `dist/`.
-* `CMD` points at the compiled output (`dist/server.js`), not the TypeScript source directly, since Node cannot execute `.ts` files without a transpiler at runtime.
+* Install the compiler/type dependencies for a build stage and run the TypeScript compiler.
+* Change the runtime entry point to the generated `dist/server.js`.
+* Package non-compiled runtime files at the paths the generated modules expect. In particular, `dist/server.js` still imports `./page-loader.cjs`, and `dist/highlight-safe.js` reads `highlight-client.txt` beside itself; compiling alone does not copy those files into `dist/`.
+* Review `public/` assets and the eval fixture paths if the compiled evaluator is also used. Its current relative fixture import would need to resolve from the compiled location.
+* Build and exercise the resulting image before adopting it. Passing `tsc --noEmit` does not prove that runtime packaging is complete.
 
 Until that switch is made, the TypeScript files are a development-time type-checking and documentation aid only, not part of the deployed runtime.
 
@@ -391,7 +396,12 @@ This is production-grade deployment thinking, not tutorial-level DevOps.
 ## 2.10 Continuous Integration & Deployment Architecture
 
 The project now uses GitHub Actions to automate validation and deployment while
-keeping runtime execution entirely on the VPS.
+keeping backend runtime execution on the VPS and the React UI in the browser.
+
+`ci.yml` and `deploy.yml` are independent workflows. Deployment depends on its
+own `verify-build` job (backend syntax/types, Docker build and frontend build),
+not on the separate live eval job. A failing or skipped live eval does not
+currently prevent `deploy.yml` from proceeding after its own verification passes.
 
 ```text
 Developer

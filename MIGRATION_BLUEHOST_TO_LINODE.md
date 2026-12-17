@@ -1,5 +1,11 @@
 # CI/CD Migration Postmortem (Bluehost VPS to Linode VPS)
 
+**Historical record:** documented on October 8, 2026, in commit `bbcacb1`. Bluehost was the original host; the migration to Linode is complete. The project owner reconfirmed that the app runs on Linode during this documentation review. This is a postmortem of that completed move, not an outstanding migration plan or a fresh audit of the live server.
+
+For current deployment procedures, see [DEPLOYMENT_AND_ARCHITECTURE.md](DEPLOYMENT_AND_ARCHITECTURE.md) and [.github/workflows/deploy.yml](.github/workflows/deploy.yml). For the current evaluation suite, see [backend/README.md](backend/README.md#running-the-evals).
+
+**Endpoint changes since the migration:** the current UI reads pages through `/api/page`, indexes their text through `/api/ingest`, and highlights saved snapshots in `/mvps/rag/?view=highlight`. `/api/page-details` supplies retained diagnostics. The older `/api/ingest-urls` and `/api/highlight-proxy` endpoints remain implemented for compatibility, although the current UI no longer calls them. CI still uses `/api/ingest-urls` for Wikipedia ingestion. The historical account below does not imply that these routes were removed; see [architecture.png](architecture.png) for the current flow.
+
 The deploy pipeline (`.github/workflows/deploy.yml`) worked reliably on the original Bluehost cPanel VPS. After moving the site to a fresh Linode Ubuntu VPS, the same pipeline failed repeatedly, each time at a different step and usually with a symptom that pointed somewhere other than the real cause.
 
 This document records every failure in the order it surfaced, what it looked like, what was actually wrong, how the cause was proven, and what fixed it. The goal is that the next server move, or the next person debugging this pipeline, does not have to rediscover any of it.
@@ -42,6 +48,8 @@ kill -0 "$(cat server.pid)"   # fail here with the real log if it died on boot
 ```
 
 **Evidence.** After the change, `server.log` and `server.pid` existed, the health check passed on the first attempt, ingest added 33 chunks, and the eval harness passed 2/2. The fix is harmless on real GitHub runners, so one version serves both.
+
+That **2/2** result belongs to the migration-time suite. The current local suite has **11 cases**, including nine fixed-document scenarios; its results and any later hosted CI runs must be assessed separately.
 
 ### 2. Invalid YAML in the SSH agent step
 
@@ -91,13 +99,13 @@ ssh-add -l
 
 **Fix.** Stopped pasting keys. Generated a dedicated deploy key, proved it logs in from a workstation before GitHub was involved, and uploaded it straight from the file.
 
-```
+```bash
 ssh-keygen -t ed25519 -f github_deploy -C "github-deploy" -N ""
 ssh -i github_deploy -o IdentitiesOnly=yes lee@172.239.135.228 "echo ok"
 gh secret set VPS_SSH_KEY < github_deploy
 ```
 
-The workflow also strips CR before writing the key, so Windows line endings can never break it again.
+The workflow also strips carriage returns and writes a final newline when saving the key. This normalizes CRLF input; it does not repair a truncated key or other invalid key content.
 
 ```bash
 printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > ~/.ssh/deploy_key
@@ -160,7 +168,7 @@ ProxyPassReverse "/api/" "http://127.0.0.1:3001/api/"
 **Fix.**
 
 - known_hosts entry keyed to `${{ secrets.VPS_HOST }}` so it always matches the address actually used.
-- Added an ssh config with `BatchMode yes` and `ConnectTimeout 15`, so every later ssh and rsync call fails fast with a real error instead of hanging.
+- Added an ssh config with `BatchMode yes` and `ConnectTimeout 15`, so later ssh and rsync connections do not wait indefinitely for authentication input or connection establishment. This does not impose a total timeout on remote builds or file transfers.
 - Static target changed to `/var/www/leelinkoff.com/public/mvps/rag`, with `mkdir -p` first.
 - Container published as `-p 127.0.0.1:3001:3001`.
 - Duplicate step removed.
@@ -208,14 +216,16 @@ Verified with `sshd -t` and `sshd -T`, then `systemctl reload ssh`. The next run
 - **Never paste keys.** Upload them from the file with `gh secret set NAME < file`.
 - **Make every remote call fail fast.** `BatchMode`, `ConnectTimeout`, and a timeout on `ssh-add` turned silent hangs into readable errors.
 - **The server log answers what the client cannot.** `journalctl -u ssh` named the exact reason for the dropped connection.
-- **Workflows should key off secrets, not hardcoded hostnames or paths,** so the next server move is a secrets update rather than a rewrite.
+- **Parameterize connection settings and inventory the remaining server-specific values.** The workflow reads the deploy host, user and project path from secrets, but still pins the server's public host key and hardcodes the Apache static directory. A future move must review those values too; changing secrets alone is not sufficient.
 
 ---
 
-## Current state and follow-ups
+## Migration outcome and follow-ups recorded at the time
 
-The pipeline deploys successfully to the Linode VPS. Open items, none blocking.
+The migration record reports a successful deployment to Linode, including the public health check. The owner has reconfirmed that the app runs on Linode. That does not establish that the latest local edits have been deployed or that today's workflow run has passed.
+
+The SSH/firewall observations below describe the server at migration time. They have not been rechecked on the live VPS during this documentation review.
 
 - **Port 22 is open to the internet and `lee` accepts passwords.** Options, roughly in order of effort. Allow password authentication only from the admin IP via an sshd `Match Address` block and keys everywhere else. Install fail2ban. Or keep port 22 locked and give the runner private access instead, through Tailscale or a self-hosted runner on the VPS.
 - **The deploy key carries root-equivalent access** through the `docker` group. Acceptable for a single-purpose box, worth knowing.
-- **GitHub Actions annotations.** Node 20 actions are deprecated and currently forced onto Node 24, and `ubuntu-latest` moves to Ubuntu 26 starting October 19, 2026. If a run breaks around then, check those first.
+- **GitHub Actions runner changes.** GitHub announced that JavaScript actions run on Node 24 after the Node 20 action-runtime removal on September 23, 2026. This concerns the actions' internal runtime; it does not change this project's explicit Node 20 selection through `actions/setup-node` or its `node:20-alpine` containers. The announced `ubuntu-latest` migration to Ubuntu 26.04 ran between October 19 and November 19, 2026. These dates are historical rather than upcoming deadlines. See GitHub's [Node action-runtime announcement](https://blog.github.com/changelog/2026-09-23-node-20-is-no-longer-available-in-github-actions/) and [Ubuntu migration announcement](https://blog.github.com/changelog/2026-09-17-ubuntu-26-generally-available-and-latest-migration/); inspect a run's setup logs to establish its actual image and tool versions.
