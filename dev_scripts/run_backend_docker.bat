@@ -40,7 +40,9 @@ if not exist ".env" (
 
 echo.
 echo Building backend image...
-docker build -t rag-backend .
+REM Use the project root as the build context so Docker can include shared/.
+REM The Dockerfile remains in backend/; ".." supplies the parent context.
+docker build -f Dockerfile -t rag-backend ..
 if errorlevel 1 (
     echo.
     echo ============================================================

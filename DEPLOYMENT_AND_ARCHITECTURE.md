@@ -39,6 +39,8 @@ Use SFTP (FileZilla or WinSCP) to upload source files before running any build c
 |---|---|
 | `frontend/` | `$PROJECT/frontend/` |
 | `backend/` | `$PROJECT/backend/` |
+| `shared/` | `$PROJECT/shared/` |
+| `.dockerignore` | `$PROJECT/.dockerignore` |
 
 Do not upload local `node_modules/`, `dist/`, or real environment files. Dependencies/builds are produced on the VPS; automated deployment writes the backend `.env` from GitHub Secrets and the frontend production API setting before building. Manual fallback deployments must supply the equivalent configuration. Placeholder `.env.template` files may be uploaded with source.
 
@@ -67,7 +69,10 @@ All commands in this document use `$PROJECT` so nothing else needs to change.
 ### Step 1: Build the frontend
 
     cd $PROJECT/frontend
-    docker run --rm -it -v $PROJECT/frontend:/app -w /app node:20-alpine sh
+    docker run --rm -it \
+      -v "$PROJECT/frontend:/app" \
+      -v "$PROJECT/shared:/shared:ro" \
+      -w /app node:20-alpine sh
 
 Inside the container:
 
@@ -102,7 +107,7 @@ The UI should load. If it appears blank or broken, check that `vite.config.js` h
 
     cd $PROJECT/backend
     docker rm -f rag-backend
-    docker build -t rag-backend .
+    docker build -f Dockerfile -t rag-backend ..
     docker run -d \
       --name rag-backend \
       --restart unless-stopped \
@@ -196,7 +201,7 @@ The current workflow retains Docker for repeatable backend hosting and frontend 
 
 The frontend is a React/Vite app. The current VPS deployment builds it inside Docker, so that build does not require Node installed on the VPS host. It can also be built directly with Node/npm on a compatible machine.
 
-In the current workflow, a throwaway Docker container provides the build environment. The frontend source directory is mounted into the container as a volume. When `npm run build` writes the `dist/` output, it writes directly to the VPS filesystem through the mount. The container exits and is discarded, but the `dist/` folder remains on disk.
+In the current workflow, a throwaway Docker container provides the build environment. The frontend source directory is mounted at `/app` and `shared/` is mounted read-only at `/shared`, supplying the common browser highlighting script without importing backend source files. When `npm run build` writes the `dist/` output, it writes directly to the VPS filesystem through the frontend mount. The container exits and is discarded, but the `dist/` folder remains on disk.
 
 This means:
 
@@ -237,10 +242,11 @@ The backend is a Node.js/Express server. The current deployment runs it inside D
 ### Dockerfile
 
     FROM node:20-alpine
-    WORKDIR /app
-    COPY package.json package-lock.json ./
+    WORKDIR /app/backend
+    COPY backend/package.json backend/package-lock.json ./
     RUN npm install --omit=dev
-    COPY . .
+    COPY backend/ ./
+    COPY shared/highlight-client.txt /app/shared/highlight-client.txt
     EXPOSE 3001
     CMD ["node", "server.js"]
 
@@ -350,7 +356,7 @@ See the [current architecture image](architecture.png) for the UI flow, retrieva
 ## 2.7 Security Notes
 
 * `OPENAI_API_KEY` must stay in `.env` and never be committed to the repository. Always verify `.env` is in `.gitignore` before any `git push`.
-* Git ignore rules do not control Docker's build context. The current Dockerfile uses `COPY . .` and the backend has no `.dockerignore`; the deployment writes `.env` before building, so that file can be copied into the image as well as supplied through `--env-file`. Do not describe the current image as excluding secrets. Adding build-context exclusions is separate packaging work; this documentation review does not change the Dockerfile or deployment.
+* Git ignore rules do not control Docker's build context. The backend build now uses the repository root to include `backend/` and `shared/`; the root `.dockerignore` excludes unrelated folders, dependencies, build output and local environment files. The deployment supplies the backend environment at runtime through `--env-file`.
 * No request rate limit is currently implemented on the model-calling `/api/ingest`, `/api/ingest-urls` or `/api/query` routes. The page reader's concurrency limits and website cooldowns do not limit model usage. For a public MVP, anyone who finds those routes can incur OpenAI API costs; production hardening should address that separately.
 * The recorded Linode setup uses `lee`, disables root SSH login and grants Docker-group access, which is effectively root-equivalent on the host. The workflow takes its SSH user from `VPS_USER`; this local review does not inspect that secret or recheck the server's current user/group/SSH configuration.
 * The Docker command publishes port 3001 on host `127.0.0.1`, rather than all host interfaces. Apache and other local host processes can reach that port. This describes the checked-in mapping, not an independent network audit of the VPS.
@@ -365,7 +371,7 @@ Switching production to compiled TypeScript is future work, not a two-line Docke
 
 * Install the compiler/type dependencies for a build stage and run the TypeScript compiler.
 * Change the runtime entry point to the generated `dist/server.js`.
-* Package non-compiled runtime files at the paths the generated modules expect. In particular, `dist/server.js` still imports `./page-loader.cjs`, and `dist/highlight-safe.js` reads `highlight-client.txt` beside itself; compiling alone does not copy those files into `dist/`.
+* Package non-compiled runtime files at the paths the generated modules expect. In particular, `dist/server.js` still imports `./page-loader.cjs`, and `dist/highlight-safe.js` would read `../shared/highlight-client.txt` relative to `dist/`; compiling alone does not create those runtime paths. The current source layout has `shared/` beside `backend/`, so a compiled deployment must deliberately arrange the asset path.
 * Review `public/` assets and the eval fixture paths if the compiled evaluator is also used. Its current relative fixture import would need to resolve from the compiled location.
 * Build and exercise the resulting image before adopting it. Passing `tsc --noEmit` does not prove that runtime packaging is complete.
 

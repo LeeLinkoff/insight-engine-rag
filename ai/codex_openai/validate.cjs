@@ -7,8 +7,8 @@ const { home, root, local, policy, run, git, splitNull, isSecretPath,
 
 function planChecks(files, all = false) {
   return {
-    backend: all || files.some(file => file.startsWith('backend/')),
-    frontend: all || files.some(file => file.startsWith('frontend/')),
+    backend: all || files.some(file => file.startsWith('backend/') || file === 'shared/highlight-client.txt'),
+    frontend: all || files.some(file => file.startsWith('frontend/') || file === 'shared/highlight-client.txt'),
     workflows: all || files.some(file => file.startsWith('.github/workflows/')),
     guardrails: all || files.some(file => /^(?:ai\/codex_openai\/|\.codex\/|\.githooks\/|AGENTS\.md$)/.test(file)),
   };

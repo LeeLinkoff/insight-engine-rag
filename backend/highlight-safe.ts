@@ -55,7 +55,7 @@ function removeExistingBase(html: string): string {
 // in the browser, not in this Node process, so the shared asset is intentionally
 // plain JavaScript rather than TypeScript.
 // One browser script shared by the server proxy and frontend saved-page previews.
-const CLIENT_JS = require('node:fs').readFileSync(require('node:path').join(__dirname, 'highlight-client.txt'), 'utf8');
+const CLIENT_JS = require('node:fs').readFileSync(require('node:path').join(__dirname, '../shared/highlight-client.txt'), 'utf8');
 
 /**
  * injectHighlight(html, needle, opts)

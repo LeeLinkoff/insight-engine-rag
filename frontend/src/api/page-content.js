@@ -1,4 +1,4 @@
-import highlighterScript from '../../../backend/highlight-client.txt?raw'
+import highlighterScript from '../../../shared/highlight-client.txt?raw'
 
 export async function stableSourceId(url) {
   // Keep the full-URL SHA-256 IDs used by the backend; long common prefixes

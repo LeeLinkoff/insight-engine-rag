@@ -295,7 +295,6 @@ insight-engine-rag/
 │   ├── Dockerfile
 │   ├── evals.js
 │   ├── evals.ts
-│   ├── highlight-client.txt
 │   ├── highlight-safe.js
 │   ├── highlight-safe.ts
 │   ├── package-lock.json
@@ -369,6 +368,8 @@ insight-engine-rag/
 │   ├── package.json
 │   ├── README.md
 │   └── vite.config.js
+├── shared/
+│   └── highlight-client.txt
 ├── tests/
 │   ├── fixtures/
 │   │   ├── eval-cases.json
@@ -391,6 +392,7 @@ insight-engine-rag/
 │   ├── safety.test.cjs
 │   ├── server-harness.cjs
 │   └── summary-reporter.cjs
+├── .dockerignore
 ├── .gitattributes
 ├── .gitignore
 ├── AGENTS.md
@@ -408,6 +410,7 @@ Backend .js files run in production; their .ts counterparts are maintained and c
 
 | File | Purpose |
 | --- | --- |
+| [.dockerignore](.dockerignore) | Limits the backend's repository-root Docker context to backend/shared inputs and excludes local environment files and generated output. |
 | [.codex/config.toml](.codex/config.toml) | Checkout-specific temporary-directory settings for Codex commands. |
 | [.codex/hooks.json](.codex/hooks.json) | Discovery metadata registering project Codex lifecycle hooks. |
 | [.githooks/pre-commit](.githooks/pre-commit) | Git pre-commit checks for workflows, credentials, backend pairs, builds and application tests. |
@@ -426,7 +429,7 @@ Backend .js files run in production; their .ts counterparts are maintained and c
 | [backend/Dockerfile](backend/Dockerfile) | Container build and startup instructions for the JavaScript backend. |
 | [backend/evals.js](backend/evals.js) | Runnable live-answer evaluator: refusals, citations, expected values and source requirements. |
 | [backend/evals.ts](backend/evals.ts) | Maintained TypeScript counterpart of the live-answer evaluator. |
-| [backend/highlight-client.txt](backend/highlight-client.txt) | Shared browser script that marks matching text and scrolls to it. |
+| [shared/highlight-client.txt](shared/highlight-client.txt) | Common browser script read as text by the backend and frontend to mark matches and scroll to them. |
 | [backend/highlight-safe.js](backend/highlight-safe.js) | Injects the shared highlighter into HTML for the compatibility proxy. |
 | [backend/highlight-safe.ts](backend/highlight-safe.ts) | Maintained TypeScript counterpart of the highlighter injector. |
 | [backend/package-lock.json](backend/package-lock.json) | Locked backend dependency versions. |

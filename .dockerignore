@@ -1,0 +1,12 @@
+# The backend image uses the repository root as its build context for shared/.
+# Keep other project folders and local configuration out of that context.
+**
+!backend/
+!backend/**
+!shared/
+!shared/highlight-client.txt
+**/node_modules
+**/dist
+**/.env*
+**/*.env
+**/secrets

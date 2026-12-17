@@ -1,3 +1,41 @@
+// Browser-side JavaScript, intentionally stored as .txt so consumers load it
+// as raw text for injection into a page, rather than import it as a module.
+// It executes in the browser after injection to find and mark matching text.
+// Why mark in the browser instead of inserting markup into the HTML beforehand?
+// Walking DOM text nodes handles phrases split across inline elements without
+// treating HTML tags or attributes as visible text. It also lets the marker
+// detect text added shortly after loading and scroll to the first match.
+// Pre-annotating HTML is possible, but this keeps the existing fuzzy matching,
+// repeated-match marking and late-content behavior in one shared implementation.
+//
+// Main benefit: highlight the text the browser actually displays, including
+// phrases broken up by formatting, using the same marker for every preview.
+// The injected marker is our own fixed code, not JavaScript from the source site.
+//
+// That does not make untrusted page HTML safe: sanitization and isolated display
+// are separate protections that callers must preserve.
+//
+// -----------------------------------------------------------------------------------------
+//
+// WHY DO THE BACKEND AND FRONTEND LOAD THE FILE DIFFERENTLY:
+//
+// The backend JavaScript uses Node's CommonJS module system. It uses
+// require() to load filesystem tools, then reads this file into a string
+// at runtime. The file must therefore be packaged with the backend.
+//
+// The frontend uses ES modules and Vite. Its import ending in "?raw"
+// tells Vite to include this file's contents as a string in the browser
+// bundle at build time. The browser does not read the repository file.
+//
+// Both methods load the same JavaScript text for injection into a page.
+// They do not create different highlighting implementations.
+//
+// Node also supports ES modules. Using require() is an existing project
+// configuration choice, not a permanent Node limitation. Converting the
+// backend could make import syntax more consistent, but is a separate
+// change. It would not eliminate the distinction between reading a file
+// on the server and bundling its contents for the browser.
+
 (function(){
   "use strict";
   try {

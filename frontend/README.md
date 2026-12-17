@@ -238,7 +238,7 @@ locally and Apache proxies in production. These calls therefore still require
 the same-origin `/api` route even when a separate API base is configured.
 
 All highlight links use `?view=highlight&source=...&q=...` and the same bounded
-page snapshot. The marker in `backend/highlight-client.txt` reports match counts
+page snapshot. The marker in `shared/highlight-client.txt` reports match counts
 or no matches. Source result buttons highlight the retrieved snippet rather than
 the separate Highlighter field; a truncated final word is omitted.
 
@@ -353,6 +353,11 @@ for Vite on port 5173. Vite serves the app under `/mvps/rag/` and proxies `/api`
 to the local backend. `npm run build` creates the production bundle in `dist/`;
 it does not start either server. An unset `VITE_API_BASE` is a configuration error,
 whereas an explicitly empty value selects same-origin production requests.
+
+The frontend loads the browser marker as raw text from
+`../shared/highlight-client.txt`; it does not import backend source files.
+Keep `shared/` beside `frontend/` for local builds. Deployment mounts `frontend/`
+at `/app` and `shared/` read-only at `/shared` inside the build container.
 
 From the repository root, run `node --test tests/*.test.cjs` for the offline
 application tests, or `dev_scripts\run_tests.bat` for the prominent summary.

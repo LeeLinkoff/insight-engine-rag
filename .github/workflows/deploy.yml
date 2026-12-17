@@ -77,7 +77,7 @@ jobs:
       # mid-deployment.
       - name: Backend — Docker build
         working-directory: backend
-        run: docker build -t rag-backend-verify .
+        run: docker build -f Dockerfile -t rag-backend-verify ..
 
       - name: Frontend — install deps
         working-directory: frontend
@@ -143,6 +143,8 @@ jobs:
         # .env is intentionally never overwritten by CI; it's managed by
         # hand on the VPS per section 1.6 (API key rotation).
         run: |
+          rsync -az ./.dockerignore "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_PROJECT_PATH }}/.dockerignore"
+          rsync -az --delete ./shared/ "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}:${{ secrets.VPS_PROJECT_PATH }}/shared/"
           rsync -az --delete \
             --exclude 'node_modules' \
             --exclude 'dist' \
@@ -194,7 +196,7 @@ jobs:
           ssh "${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}" '
             set -e
             cd "${{ secrets.VPS_PROJECT_PATH }}/backend"
-            docker build -t rag-backend .
+            docker build -f Dockerfile -t rag-backend ..
             docker rm -f rag-backend || true
             docker run -d \
               --name rag-backend \
@@ -223,6 +225,7 @@ jobs:
             echo "VITE_API_BASE=" > "${{ secrets.VPS_PROJECT_PATH }}/frontend/.env"
             docker run --rm \
               -v "${{ secrets.VPS_PROJECT_PATH }}/frontend:/app" \
+              -v "${{ secrets.VPS_PROJECT_PATH }}/shared:/shared:ro" \
               -w /app \
               node:20-alpine sh -c "npm install && npm run build"
           '

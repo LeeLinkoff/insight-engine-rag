@@ -8,9 +8,10 @@ A minimal RAG (retrieval-augmented generation) service with source highlighting,
 2. **Retrieve and answer.** Embeds the incoming question, ranks stored chunks by cosine similarity, takes the top-K above a similarity threshold, and asks `gpt-4o-mini` to answer strictly from that context, citing sources. If the context doesn't support an answer, the model is required to say so rather than guess.
 3. **Highlight sources.** The current frontend highlights the saved page snapshot used for indexing. The backend also retains `/api/highlight-proxy` as a compatibility endpoint that serves HTML with the shared marker script.
 
-The legacy proxy and all saved-page previews share `highlight-client.txt`.
-Keep that asset alongside `highlight-safe.js` when packaging the backend (the
-existing Dockerfile copies it automatically). The marker excludes scripts,
+The legacy proxy and all saved-page previews share `../shared/highlight-client.txt`.
+Keep `shared/` beside `backend/` when packaging the backend. From `backend/`,
+build with `docker build -f Dockerfile -t rag-backend ..`; the Dockerfile copies
+both folders using the repository-root context. The marker excludes scripts,
 styles, and its own status from matching, and reports the match count or that no
 match was found. The frontend coordinates server-first retrieval and permitted
 direct browser fallbacks, with a public content API adapter for ordinary Wikipedia
@@ -144,7 +145,7 @@ Four maintained JavaScript/TypeScript pairs exist: `server`, `evals`,
 `highlight-safe` and `swagger-spec`. TypeScript checks use `strict: true`;
 `npm start` executes `server.js`. The shared `page-loader.cjs` implementation
 has a `page-loader.d.cts` declaration rather than a duplicate TypeScript
-implementation. Both server versions use it. `highlight-client.txt` is the shared
+implementation. Both server versions use it. `../shared/highlight-client.txt` is the shared
 browser script. See `../DEPLOYMENT_AND_ARCHITECTURE.md` for what switching to the
 TypeScript build would require.
 

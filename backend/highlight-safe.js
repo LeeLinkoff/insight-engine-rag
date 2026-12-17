@@ -39,7 +39,7 @@ function removeExistingBase(html) {
 
 /* ---------- CLIENT (runs inside the proxied page) ---------- */
 // One browser script shared by the server proxy and frontend saved-page previews.
-const CLIENT_JS = require('node:fs').readFileSync(require('node:path').join(__dirname, 'highlight-client.txt'), 'utf8');
+const CLIENT_JS = require('node:fs').readFileSync(require('node:path').join(__dirname, '../shared/highlight-client.txt'), 'utf8');
 
 /**
  * injectHighlight(html, needle, opts)

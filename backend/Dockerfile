@@ -1,11 +1,12 @@
 FROM node:20-alpine
 
-WORKDIR /app
+WORKDIR /app/backend
 
-COPY package.json package-lock.json ./
+COPY backend/package.json backend/package-lock.json ./
 RUN npm install --omit=dev
 
-COPY . .
+COPY backend/ ./
+COPY shared/highlight-client.txt /app/shared/highlight-client.txt
 
 EXPOSE 3001
 

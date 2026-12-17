@@ -26,22 +26,26 @@ The current deployment runs the backend inside Docker. The application entry poi
 
 ```dockerfile
 FROM node:20-alpine
-WORKDIR /app
-COPY package.json package-lock.json ./
+WORKDIR /app/backend
+COPY backend/package.json backend/package-lock.json ./
 RUN npm install --omit=dev
-COPY . .
+COPY backend/ ./
+COPY shared/highlight-client.txt /app/shared/highlight-client.txt
 EXPOSE 3001
 CMD ["node", "server.js"]
 ```
 
-Packaging note: `COPY . .` copies the backend build context. The current backend has no `.dockerignore`, so a real `.env` present during the VPS build can also enter the image. `.gitignore` keeps it out of Git, not out of Docker builds. This is current packaging behavior, not a claim that credentials are excluded from the image.
+The build context is the repository root so Docker can include `backend/` and
+the common `shared/highlight-client.txt` asset. The root `.dockerignore` limits
+that context to these folders and excludes dependencies, build output and local
+environment files. Upload `.dockerignore` and `shared/` along with the app source.
 
 ### Build
 
 Run the backend build/run commands from `/opt/rag/backend`. Automated deployment supplies `.env` from GitHub Secrets; a manual fallback must configure it first, using the checked-in backend template as a guide.
 
 ```bash
-docker build -t rag-backend .
+docker build -f Dockerfile -t rag-backend ..
 ```
 
 ### Run
@@ -120,6 +124,7 @@ From `/opt/rag/frontend`:
 ```bash
 docker run --rm -it \
   -v /opt/rag/frontend:/app \
+  -v /opt/rag/shared:/shared:ro \
   -w /app \
   node:20-alpine sh
 ```
@@ -249,7 +254,7 @@ Apache (HTTPS)
 
 ## 9. TypeScript Source (Not Currently Deployed)
 
-TypeScript counterparts of the paired backend modules (`server.ts`, `evals.ts`, `highlight-safe.ts`, `swagger-spec.ts`) are checked under `strict: true`; production runs the JavaScript entry point shown above. A compiled TypeScript deployment would also need runtime-asset packaging and relative-path checks, including `page-loader.cjs` and `highlight-client.txt` beside the generated modules. See `DEPLOYMENT_AND_ARCHITECTURE.md` section 2.8; that migration has not been implemented.
+TypeScript counterparts of the paired backend modules (`server.ts`, `evals.ts`, `highlight-safe.ts`, `swagger-spec.ts`) are checked under `strict: true`; production runs the JavaScript entry point shown above. A compiled TypeScript deployment would also need runtime-asset packaging and relative-path checks, including `page-loader.cjs` beside the generated server and the shared script at the path expected by `highlight-safe.js`. See `DEPLOYMENT_AND_ARCHITECTURE.md` section 2.8; that migration has not been implemented.
 
 ## 10. What This Demonstrates
 

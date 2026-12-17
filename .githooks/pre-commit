@@ -22,7 +22,7 @@ if git diff --cached -U0 --no-color | grep -E '^\+' | grep -qE -e '-----BEGIN ([
     fail "A staged change looks like it contains a key or token."
 fi
 
-if staged backend; then
+if staged backend shared/highlight-client.txt; then
     echo "Checking backend..."
     for name in server evals highlight-safe swagger-spec; do
         if staged "backend/$name.js"; then js=1; else js=0; fi
@@ -33,12 +33,12 @@ if staged backend; then
     node backend/node_modules/typescript/bin/tsc --noEmit -p backend/tsconfig.json || fail "TypeScript check failed."
 fi
 
-if staged frontend backend/highlight-client.txt; then
+if staged frontend shared/highlight-client.txt; then
     echo "Building frontend..."
     (cd frontend && node node_modules/vite/bin/vite.js build --outDir node_modules/.precommit-build --emptyOutDir) || fail "Frontend build failed."
 fi
 
-if staged backend frontend tests; then
+if staged backend frontend shared/highlight-client.txt tests; then
     echo "Running application tests..."
     node --test tests/*.test.cjs || fail "Application tests failed."
 fi
