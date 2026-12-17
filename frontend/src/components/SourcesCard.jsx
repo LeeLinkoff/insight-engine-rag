@@ -1,4 +1,6 @@
 import React from 'react'
+import { sourceHighlightText } from '../api/client.js'
+import RelevanceHelp from './RelevanceHelp.jsx'
 
 // Renders the ranked list of source chunks that backed the last answer.
 // Each entry offers three ways to verify it: open the raw page, open a
@@ -26,11 +28,12 @@ export default function SourcesCard({ sources, q, prox, btnClass, flash }) {
                 {s.title || '(untitled)'}{' '}
                 <span className="source-meta">
                   — {s.company || 'Unknown'} · {Math.round(Number(s.score) * 100)}% relevance
+                  {' '}<RelevanceHelp score={s.score} />
                 </span>
               </div>
 
               {s.source_url && (() => {
-                const highlightUrl = prox(s.source_url, q)
+                const highlightUrl = prox(s.source_url, sourceHighlightText(s, q))
                 return (
                   <div className="source-links">
                     <a href={s.source_url} target="_blank" rel="noreferrer" className="btn-primary" style={{ textDecoration: 'none' }}>Open source</a>

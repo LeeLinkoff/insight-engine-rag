@@ -2,6 +2,7 @@ import React from 'react'
 import AnswerCard from './AnswerCard.jsx'
 import SourcesCard from './SourcesCard.jsx'
 import HighlightedPreviewCard from './HighlightedPreviewCard.jsx'
+import SafetyCheckSetting from './SafetyCheckSetting.jsx'
 
 // Tab 2: Ask a Question (RAG). Assumes the page has already been loaded via
 // the Load Page button on the PageUrlCard above (shared across both tabs).
@@ -12,7 +13,7 @@ import HighlightedPreviewCard from './HighlightedPreviewCard.jsx'
 // each already its own component — this tab just wires the query form to
 // them and passes the query state down.
 export default function AskQuestionTab({
-  question, setQuestion, runQuery,
+  question, setQuestion, runQuery, moderationEnabled, setModerationEnabled,
   ingested, status, btnClass, flash,
   answer, safety, sourceDiversity, sources, q, prox
 }) {
@@ -27,6 +28,8 @@ export default function AskQuestionTab({
           Question
           <input value={question} onChange={e => setQuestion(e.target.value)} />
         </label>
+
+        <SafetyCheckSetting enabled={moderationEnabled} onChange={setModerationEnabled} />
 
         {/* Ask is disabled until a page has been successfully ingested.
             Visual opacity change signals the state clearly without extra copy. */}

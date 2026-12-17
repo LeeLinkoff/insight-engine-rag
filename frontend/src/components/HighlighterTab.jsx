@@ -1,11 +1,9 @@
 import React from 'react'
 
 // Tab 1: Highlighter. No AI involved — the user types a word or phrase,
-// the backend proxy fetches the target page and injects a token-matching
-// script, and the result renders in an iframe with every match highlighted
-// and scrolled into view. "Test Connection" loads a local deterministic
-// test page so the proxy itself can be verified before touching any
-// external site.
+// the shared reader retrieves a saved page and adds the marker in an isolated
+// iframe. Every URL uses this view. "Test Connection" loads our deterministic
+// test page before touching an external site.
 export default function HighlighterTab({ url, q, setQ, previewSrc, setPreviewSrc, prox, btnClass, flash }) {
   return (
     <div className="rag-grid">
@@ -34,7 +32,7 @@ export default function HighlighterTab({ url, q, setQ, previewSrc, setPreviewSrc
         </div>
       </div>
 
-      {/* iframe renders the proxied + highlighted page.
+      {/* iframe renders the saved, highlighted page.
           Empty state shown until the user triggers a preview. */}
       <div className="rag-preview-frame">
         {previewSrc

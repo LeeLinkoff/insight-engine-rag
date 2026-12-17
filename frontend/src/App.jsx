@@ -11,6 +11,10 @@ import HowItWorksDialog from './components/HowItWorksDialog.jsx'
 import ErrorDialog from './components/ErrorDialog.jsx'
 import ConfirmClearDialog from './components/ConfirmClearDialog.jsx'
 import SuccessDialog from './components/SuccessDialog.jsx'
+import HighlightPage from './components/HighlightPage.jsx'
+import DisclaimerDialog from './components/DisclaimerDialog.jsx'
+import PageErrorBoundary from './components/PageErrorBoundary.jsx'
+import { retrievalLabels } from './api/page-reader.js'
 
 import './App.css'
 
@@ -23,6 +27,18 @@ import {API_BASE_ERROR, buildHighlightProxyUrl, apiIngestUrl, apiGetHealth, apiR
 // callbacks they actually need as props. This file is the orchestration
 // layer, not the layout — see the individual component files for markup.
 export default function App() {
+  return <PageErrorBoundary><Application /></PageErrorBoundary>
+}
+
+function Application() {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('view') === 'highlight') {
+    return <div className="highlight-view"><HighlightPage url={params.get('source') || ''} query={params.get('q') || ''} /></div>
+  }
+  return <MainApp />
+}
+
+function MainApp() {
 
   // ── Shared state ──────────────────────────────────────────────────────────
   // url and q are shared across both tabs. The user sets the target URL once
@@ -31,11 +47,15 @@ export default function App() {
   const [q, setQ] = useState('return policies')                                  // Highlighter query term
   const [previewSrc, setPreviewSrc] = useState('')                               // iframe src for highlighter preview
   const [question, setQuestion] = useState('What does the page say about return policies?') // RAG question
+  const [moderationEnabled, setModerationEnabled] = useState(true)
 
   // ── UI state ──────────────────────────────────────────────────────────────
   const [activeBtn, setActiveBtn] = useState(null)       // Tracks which button is mid-click for the flash effect
   const [ingested, setIngested] = useState(false)        // Gates the Ask button — user must load a page first
   const [ingestStatus, setIngestStatus] = useState('')   // Status line shown in PageUrlCard, for load-page actions only
+  const [loadProgress, setLoadProgress] = useState(null)
+  const [loadingPage, setLoadingPage] = useState(false)
+  const [loadResult, setLoadResult] = useState(null)
   const [queryStatus, setQueryStatus] = useState('')     // Status line shown in AskQuestionTab, for ask-question actions only
   const [answer, setAnswer] = useState('')               // The grounded answer returned from the RAG query
   const [sources, setSources] = useState([])             // Ranked source chunks that backed the answer
@@ -46,12 +66,13 @@ export default function App() {
   const [instructionsOpen, setInstructionsOpen] = useState(false) // Gates the "How it works" detailed instructions dialog
   const [errorDialogOpen, setErrorDialogOpen] = useState(false)
   const [errorMessage, setErrorMessage] = useState('')
+  const [errorAttempts, setErrorAttempts] = useState(undefined)
   const [confirmClearOpen, setConfirmClearOpen] = useState(false)
   const [successDialogOpen, setSuccessDialogOpen] = useState(false)
   const [successMessage, setSuccessMessage] = useState('')
   
-  // Builds the highlight proxy URL for a given source URL and query string.
-  // The proxy fetches the original page server-side, injects the highlighter script,
+  // Builds the shared saved-page view URL for a source and query string.
+  // That view retrieves a snapshot, removes page scripts, and adds the marker.
   // Returns null if API_BASE is misconfigured, rather than a broken URL containing
   // the literal text "undefined" — callers check for null and bail out gracefully.
   const prox = (u, query) => buildHighlightProxyUrl(u, query)
@@ -80,8 +101,9 @@ export default function App() {
   }
 
    // Sets an error message and opens error dialog. Mirrors showSuccess above.
-  function showError(message) {
+  function showError(message, attempts) {
     setErrorMessage(message)
+    setErrorAttempts(attempts)
     setErrorDialogOpen(true)
   }
   
@@ -90,14 +112,26 @@ export default function App() {
   // The backend fetches the page with Axios, extracts readable text with Cheerio,
   // splits it into ~1200-char chunks, and sends all chunks to OpenAI in a single
   // batch embedding call. This used to be 33 serial calls — now it's 1.
+  // All URLs share one retrieval flow: server, then permitted direct browser
+  // reads. The saved snapshot supplies both indexing and previews.
   // On success, unlocks the Ask button via setIngested(true).
   async function ingestUrl() {
-    if (!url) { setIngestStatus('Enter a URL'); return }
+    if (loadingPage) return
+    setLoadingPage(true); setLoadResult(null); setLoadProgress(null); setIngested(false)
     setIngestStatus('Ingesting…'); setAnswer(''); setSources([]); setSafety(null); setSourceDiversity(null)
-    const result = await apiIngestUrl(url)
-    if (!result.ok) { setIngestStatus(''); showError(result.message); return }
+    const result = await apiIngestUrl(url, setLoadProgress)
+    setLoadingPage(false)
+    setLoadResult(result)
+    if (!result.ok) {
+      setIngestStatus(''); setLoadProgress(null)
+      showError(result.message, result.attempts)
+      return
+    }
     setIngested(true)
     setIngestStatus(`Page loaded successfully — ${result.chunksAdded} section${result.chunksAdded !== 1 ? 's' : ''} indexed`)
+    setLoadProgress({ stage: 'ready', method: result.retrieval.method,
+      message: `Loaded with ${retrievalLabels[result.retrieval.method] || result.retrieval.method}.`,
+    })
   }
 
   // ── Health Check ──────────────────────────────────────────────────────────
@@ -130,6 +164,7 @@ export default function App() {
     setIngested(false)
     setAnswer(''); setSources([]); setSafety(null); setSourceDiversity(null)
     setIngestStatus('')
+    setLoadProgress(null); setLoadResult(null)
     showSuccess(`Store cleared — ${result.clearedChunks} chunk${result.clearedChunks !== 1 ? 's' : ''} removed`)
   }
   
@@ -143,7 +178,7 @@ export default function App() {
   async function runQuery() {
     if (!question) { setQueryStatus('Enter a question'); return }
     setQueryStatus('Searching…'); setAnswer(''); setSources([]); setSafety(null); setSourceDiversity(null)
-    const result = await apiRunQuery(question)
+    const result = await apiRunQuery(question, { moderationEnabled })
     if (!result.ok) { setQueryStatus(''); showError(result.message); return }
     setAnswer(result.answer); setSources(result.sources)
     setSafety(result.safety)
@@ -183,12 +218,17 @@ export default function App() {
 
       <AboutCard onShowInstructions={() => setInstructionsOpen(true)} />
 
+      <DisclaimerDialog />
+
       <PageUrlCard
         url={url}
         onChange={e => setUrl(e.target.value)}
         onLoadPage={() => flash('ingest', ingestUrl)}
         loadBtnClass={btnClass('ingest', 'primary')}
         loadStatus={ingestStatus}
+        loading={loadingPage}
+        progress={loadProgress}
+        result={loadResult}
       />
 
       <Tabs.Root defaultValue="highlighter" className="rag-tabs-root">
@@ -215,6 +255,8 @@ export default function App() {
           <AskQuestionTab
             question={question}
             setQuestion={setQuestion}
+            moderationEnabled={moderationEnabled}
+            setModerationEnabled={setModerationEnabled}
             runQuery={runQuery}
             ingested={ingested}
             status={queryStatus}
@@ -237,7 +279,7 @@ export default function App() {
           open/onOpenChange state, rendering nothing when closed. */}
 	  <SystemCheckDialog open={healthDialogOpen} onOpenChange={setHealthDialogOpen} health={health} />
       <HowItWorksDialog open={instructionsOpen} onOpenChange={setInstructionsOpen} />
-      <ErrorDialog open={errorDialogOpen} onOpenChange={setErrorDialogOpen} message={errorMessage} />
+      <ErrorDialog open={errorDialogOpen} onOpenChange={setErrorDialogOpen} message={errorMessage} attempts={errorAttempts} />
       <ConfirmClearDialog open={confirmClearOpen} onOpenChange={setConfirmClearOpen} onConfirm={doClearStore} />
       <SuccessDialog open={successDialogOpen} onOpenChange={setSuccessDialogOpen} message={successMessage} />
  

@@ -54,10 +54,15 @@ export default function HowItWorksDialog({ open, onOpenChange }) {
                   it raw, open it highlighted, or preview it highlighted inline below.
                 </InstructionStep>
                 <InstructionStep number={5} title="Watch for warnings">
-                  A red banner means the answer failed a safety check and was withheld. An
+                  A red banner means the answer was withheld because it failed a safety check
+                  or the check could not run. If the check was unavailable, try again. An
                   amber banner means the answer came from a single source only, which can happen
                   even with multiple pages loaded if the question only matched one of them, worth
                   treating as one page's perspective rather than broadly confirmed.
+                  {' '}The Content safety check checkbox is on by default. Hover over it,
+                  focus it or tap its information button for an explanation. Turning it off
+                  skips that extra check for the next question and labels the answer as unchecked;
+                  it does not check facts or change the model's own limits.
                 </InstructionStep>
               </InstructionSection>
 

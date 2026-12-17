@@ -132,6 +132,12 @@ label {
   transform: translateY(-2px);
   box-shadow: 0 14px 40px rgba(0,0,0,0.10);
 }
+/* The hover transform creates a stacking context. Raise the card while its
+   explanation is open so the active tab cannot paint over the popup. */
+.rag-card:has(.safety-setting-popup) {
+  position: relative;
+  z-index: 2;
+}
 
 /* ── Primary button ── */
 .btn-primary {
@@ -504,4 +510,41 @@ label {
   border-top: none;
   border-radius: 0 0 8px 8px;
   background: #ffffff;
+}
+
+.page-url-row { display: flex; align-items: center; gap: 12px; }
+/* A preview nested in a phone card can be narrower than the main 320px page. */
+body:has(.highlight-view) { min-width: 0; }
+#root:has(.highlight-view) { padding: 12px; max-width: none; }
+.retrieval-status, .page-result { margin-top: 10px; font-size: 14px; overflow-wrap: anywhere; }
+.page-result p { color: #991b1b; }
+.technical-button { margin-top: 10px; }
+.technical-button-small { font-size: 12px; padding: 5px 10px; min-height: 32px; }
+.technical-overlay { z-index: 110; }
+.technical-dialog { z-index: 111; max-width: 900px; width: calc(100% - 24px); max-height: 90dvh; overflow-wrap: anywhere; }
+.technical-raw { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 12px; max-height: 50dvh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.disclaimer-button { justify-self: start; max-width: 100%; background: #fef3c7; border: 2px solid #b45309; color: #78350f; font-weight: 800; }
+.disclaimer-button:hover { background: #fde68a; border-color: #92400e; }
+.disclaimer-button span { margin-right: 6px; font-size: 19px; }
+.disclaimer-dialog { max-width: 580px; }
+.safety-setting { position: relative; display: flex; align-items: center; gap: 8px; justify-self: start; max-width: 100%; }
+.safety-setting-label { display: flex !important; flex-direction: row !important; align-items: center; gap: 8px; color: #111827; cursor: pointer; }
+.safety-setting-label input { width: 18px; height: 18px; padding: 0; box-shadow: none !important; appearance: auto; -webkit-appearance: auto; accent-color: #2563eb; }
+.safety-setting-info { border: 0; padding: 4px 8px; min-height: 32px; font-size: 20px; }
+.safety-setting-popup { position: absolute; left: 0; z-index: 20; width: min(340px, calc(100vw - 72px)); overflow-y: auto; background: #fff; border: 1px solid #94a3b8; border-radius: 12px; box-shadow: 0 8px 24px #0003; padding: 14px; font-size: 13px; color: #334155; }
+.safety-setting-popup p { margin: 8px 0; }
+.relevance-help { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; margin-left: 2px; border: 1px solid #64748b; border-radius: 50%; background: #fff; color: #334155; font: inherit; font-weight: 700; cursor: pointer; vertical-align: middle; }
+.relevance-help:hover { background: #eff6ff; }
+/* Portaled above cards, tabs, and existing dialogs, independent of hover transforms. */
+.relevance-overlay { z-index: 120; }
+.relevance-dialog { z-index: 121; max-width: 480px; width: calc(100% - 24px); font-size: 14px; line-height: 1.6; color: #334155; }
+button:focus-visible, a:focus-visible, .technical-raw:focus-visible { outline: 3px solid #2563eb; outline-offset: 3px; }
+@media (max-width: 540px) {
+  #root { padding: 20px 12px 60px; }
+  .page-url-row { flex-wrap: wrap; gap: 8px; }
+  .page-url-row label { width: 100%; }
+  .page-url-row input { flex-basis: 100% !important; }
+  .rag-card, .rag-tabs-content { padding: 12px; }
+  .dialog-content { padding: 20px 16px; }
+  .rag-tabs-trigger { padding: 9px 12px; }
 }
