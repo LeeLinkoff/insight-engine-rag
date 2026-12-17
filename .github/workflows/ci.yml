@@ -16,17 +16,11 @@ name: Backend Tests and Type Checks
 #                        forked PRs (which never receive secrets) rather
 #                        than failing loudly for external contributors.
 #
-# NOTE ON JOB 3: evals.js has one real regression test case grounded in
-# actual ingested content (question + real source_id from a live ingest,
-# not a placeholder), plus one refusal-case test. That's a genuine start,
-# not a comprehensive suite, worth adding to over time as more content
-# gets ingested and more question types get covered.
-#
-# Net effect:
-#  * This job can catch a real regression in the one covered case (does
-#    the known-fact question still get answered and cited correctly).
-#  * It does not yet cover the breadth of your actual RAG logic, more
-#    test cases are the way to close that gap, not a rewrite of this job.
+# Job 3 runs 11 cases: the original live Wikipedia question and refusal,
+# plus nine fixed-document cases for exact values, paraphrasing, synthesis,
+# conflicting sources, missing facts/companies, and untrusted instructions.
+# Checks inspect citations in the answer itself and required factual values.
+# This is a focused regression suite, not exhaustive coverage of RAG behavior.
 
 "on":
   push:
@@ -53,6 +47,9 @@ jobs:
 
       - name: Check evals.js parses
         run: node --check evals.js
+
+      - name: Check fixed-document loader parses
+        run: node --check ../tests/load-eval-docs.cjs
 
       - name: Check highlight-safe.js parses
         run: node --check highlight-safe.js
@@ -238,7 +235,13 @@ jobs:
             exit 1
           fi
 
-      - name: Run eval harness
+      - name: Load fixed evaluation documents
+        if: steps.check_key.outputs.has_key == 'true'
+        env:
+          EVAL_BASE_URL: http://127.0.0.1:3001
+        run: node ../tests/load-eval-docs.cjs
+
+      - name: Run 11-case eval harness
         if: steps.check_key.outputs.has_key == 'true'
         env:
           EVAL_BASE_URL: http://127.0.0.1:3001

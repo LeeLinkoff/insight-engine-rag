@@ -1,0 +1,2 @@
+# Codex setup text files only; leave the rest of the repository unchanged.
+ai/codex_openai/** text=auto eol=lf

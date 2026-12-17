@@ -70,3 +70,17 @@ dev_reports/
 
 dist-ssr/
 *.local
+# Codex local reports, hook state, and temporary validation output
+/ai/codex_openai/.local/
+
+# Real environment variants stay private; placeholder-only templates can be tracked.
+.env.*
+!.env.example
+!.env.sample
+!.env.template
+
+# Additional private-key formats and the historical migration key filename.
+*.key
+*.p12
+*.pfx
+github_deploy
