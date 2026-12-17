@@ -19,8 +19,13 @@
  *    - Response is constrained to cite from the given CONTEXT; if insufficient, it must say:
  *      "I'm not certain from the provided documents."
  *    - Returns both the final answer and a structured list of sources (with scores/snippets/links).
+ *    - Moderation is enabled by default and can be skipped per question with moderation_enabled:false.
+ *    - When enabled, failed or flagged checks withhold the answer; skipped checks are labeled unchecked.
+ *    - Response also flags when an answer was grounded in a single source only.
  *
  * 3) Source highlighting (browser-visible):
+ *    - The current UI highlights saved snapshots; the frontend coordinates browser fallbacks.
+ *    - The proxy below remains available for compatibility.
  *    - /api/highlight-proxy fetches the original page HTML and injects a minimal highlighter script + CSS.
  *    - The proxy preserves the page's original HTML/CSS/JS as much as possible (no Cheerio rewriting here),
  *      and adds a client-side script that finds and marks the query tokens, then scrolls them into view.
@@ -34,6 +39,11 @@
  *
  * Endpoints (JSON unless noted)
  * -----------------------------
+ * - GET /api/page?url=<...>
+ *     retrieves a page snapshot and ordered attempt metadata without model calls
+ * - GET /api/page-details?id=<...>
+ *     returns retained diagnostic details by opaque ID; no new download
+ *
  * - POST /api/ingest
  *     body: { docs: [{ id?, text, meta? }] }
  *     effect: chunk + embed + append to vector store
@@ -43,9 +53,10 @@
  *     effect: fetch + extract text + chunk + embed + append; returns per-URL errors if any
  *
  * - POST /api/query
- *     body: { question: string, topK?: number(1..8) }
+ *     body: { question: string, topK?: number(1..8), moderation_enabled?: boolean }
  *     flow: embed Q → cosine rank → topK → ChatCompletion with strict CONTEXT rules
- *     returns: { ok, answer, sources:[{idx,company,source_id,title,source_url,score,snippet,text_fragment_urls}] }
+ *           → optional moderation check → source diversity check
+ *     returns: { ok, answer, safety, source_diversity, sources:[{idx,company,source_id,title,source_url,score,snippet,text_fragment_urls}] }
  *
  * - GET  /api/highlight-proxy?url=<...>&q=<...>   (HTML)
  *     effect: serves proxied page with client-side highlighter applied to the query text
@@ -68,7 +79,7 @@
  * - Chat model: gpt-4o-mini (fast/cheap RAG completion)
  * - Chunk size: ~1200 chars (see chunkText)
  * - Similarity: cosine; MIN_SIM threshold ~0.25; topK default 4
- * - Timeouts: Axios fetch ~8–10s; OpenAI client ~20s; watchdog response 120s
+ * - Timeouts: Page download budget ~12s; OpenAI client ~20s; watchdog response 120s
  *
  * Why in-memory vectors (and tradeoffs)
  * -------------------------------------
@@ -88,7 +99,7 @@
  * --------------------
  * - This is a minimal demonstration server—optimize/lock down before production:
  *   * add persistence and a vector DB
- *   * add caching and concurrency controls for ingestion
+ *   * add embedding/indexing concurrency controls (page downloads already bounded)
  *   * add auth, rate limits, logging/metrics, and error reporting
  *   * validate/normalize inputs more strictly
  *
@@ -103,7 +114,7 @@
  * -----
  * - Ingest: fetch → extract → chunk → embed → store in RAM
  * - Query : embed Q → cosine search → topK → ChatCompletion with strict CONTEXT + citations
- * - Verify: open sources via highlight proxy to see the exact text on the page
+ * - Verify: the current UI highlights saved snapshots; the legacy proxy remains callable
  */
 
 
@@ -114,8 +125,7 @@
 require('dotenv').config();
 const express = require('express');
 const cors    = require('cors');
-const axios   = require('axios');
-const cheerio = require('cheerio'); // Used for HTML parsing at ingest time ONLY — never in the highlight proxy
+const { createPageLoader, PageLoadError, safeError } = require('./page-loader.cjs');
 const OpenAI  = require('openai');
 const path    = require('path');
 const crypto  = require('crypto');
@@ -185,16 +195,39 @@ const CHAT_MODEL      = 'gpt-4o-mini';
 // WARNING: this resets every time the server restarts. Not for production use.
 const store = [];
 
-// ─── Shared Browser Headers ───────────────────────────────────────────────────
-// Used by both fetchHtmlTextCheerio (ingest) and the highlight proxy fetch.
-// Kept as one constant so the two never silently drift apart.
+// ─── Shared Outbound Headers ──────────────────────────────────────────────────
+// Ingestion and highlighting share one loader and snapshot cache. Identify the
+// application instead of impersonating a browser; public sites can contact us.
 const BROWSER_HEADERS = {
-  'user-agent':      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
+  'user-agent':      'InsightEngine/1.0 (+https://leelinkoff.com/mvps/rag/)',
   'accept':          'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
   'accept-language': 'en-US,en;q=0.9',
   'cache-control':   'no-cache',
   'pragma':          'no-cache'
 };
+const pageLoader = createPageLoader({ headers: BROWSER_HEADERS });
+
+// Retrieval does not call OpenAI. The client can explain a failed server read
+// and choose a permitted direct browser read before submitting text for indexing.
+app.get('/api/page', async function (req, res) {
+  try {
+    if (typeof req.query.url !== 'string') return res.status(400).json({ ok: false, code: 'INVALID_URL', error: 'Provide a page URL.' });
+    const page = await pageLoader.load(req.query.url);
+    res.set('Cache-Control', 'no-store').json({ ok: true, page });
+  } catch (error) {
+    const known = error instanceof PageLoadError;
+    if (known && error.retryAfter) res.set('Retry-After', String(error.retryAfter));
+    res.set('Cache-Control', 'no-store').status(known ? error.status : 502).json({ ok: false, code: known ? error.code : 'UNKNOWN', error: safeError(error.message || error), retry_after: known ? error.retryAfter : 0, attempts: error.attempts || [] });
+  }
+});
+
+// Opaque IDs only; this endpoint never accepts a URL or sends a new request.
+app.get('/api/page-details', function (req, res) {
+  const details = typeof req.query.id === 'string' ? pageLoader.getDetails(req.query.id) : null;
+  res.set('Cache-Control', 'no-store');
+  if (!details) return res.status(404).json({ ok: false, code: 'DETAILS_EXPIRED' });
+  res.json({ ok: true, details });
+});
 
 // ─── Text Chunking ────────────────────────────────────────────────────────────
 // Splits a long page into smaller pieces so each embedding covers a focused idea.
@@ -206,7 +239,7 @@ const CHUNK_MAX_CHARS = 5000;
 // Standardizes the "log + 500 JSON" pattern repeated across ingest/query routes.
 function sendError(res, label, e) {
   console.error(label + ' ERROR:', e);
-  res.status(500).json({ ok: false, error: e.message || String(e) });
+  res.status(500).json({ ok: false, error: safeError(e.message || e) });
 }
 
 // ─── Meta Field Helper ─────────────────────────────────────────────────────
@@ -311,30 +344,10 @@ function buildTextFragmentUrls(sourceUrl, text) {
 // This keeps ingestion fast, safe, and consistent (no browser needed).
 // Prefers <main> and <article> content over raw <body> to reduce nav/footer noise.
 // Throws if the extracted text is too short or looks like a JS-required blocking page.
-async function fetchHtmlTextCheerio(url, timeoutMs = 8000) {
-  try {
-    const resp = await axios.get(url, {
-      timeout: timeoutMs,
-      maxRedirects: 5,
-      responseType: 'text',
-      headers: BROWSER_HEADERS,
-      validateStatus: s => s >= 200 && s < 400
-    });
-    let html = resp.data || '';
-    if (html.length > 2_000_000) html = html.slice(0, 2_000_000); // Cap at 2MB to avoid runaway memory
-    const $ = cheerio.load(html);
-    const title   = $('title').first().text().trim() || url;
-    const main    = $('main').text();
-    const article = $('article').text();
-    const body    = $('body').text();
-    const combined = [main, article, body].filter(Boolean).join(' ');
-    const text = combined.replace(/\s+/g, ' ').trim();
-    const ok = text && text.length > 120 && !/enable javascript/i.test(text);
-    if (!ok) throw new Error('Cheerio extract too small/blocked');
-    return { title, text, ok: true };
-  } catch (e) {
-    throw new Error('Cheerio fetch failed: ' + (e.code || '') + ' ' + (e.message || e));
-  }
+async function fetchHtmlTextCheerio(url) {
+  const page = await pageLoader.load(url);
+  if (page.needsBrowser) throw new Error(page.reason || 'The page requires a browser.');
+  return { title: page.title, text: page.text, ok: true };
 }
 
 // ─── Single Embedding ─────────────────────────────────────────────────────────
@@ -384,6 +397,7 @@ app.delete('/api/clear', function (_req, res) {
   const clearedChunks = store.length;
   const clearedSources = new Set(store.map(s => s.source_id)).size;
   store.length = 0;
+  pageLoader.clear();
   console.log('STORE CLEARED:', clearedChunks, 'chunks,', clearedSources, 'sources removed');
   res.json({ ok: true, cleared_chunks: clearedChunks, cleared_sources: clearedSources });
 });
@@ -413,7 +427,7 @@ app.post('/api/ingest-urls', async function (req, res) {
     const docs = [], errors = [];
     for (const url of urls) {
       try {
-        const got = await fetchHtmlTextCheerio(url, 8000);
+        const got = await fetchHtmlTextCheerio(url);
         console.log('INGEST OK:', url, 'chars=', got.text.length);
         docs.push({
           // BUG FIX: previously used Buffer.from(url).toString('base64').slice(0, 12),
@@ -455,6 +469,8 @@ app.post('/api/query', async function (req, res) {
     const question = req.body && req.body.question;
     const topK = Math.min(Math.max(1, Number((req.body && req.body.topK) || 4)), 8);
     if (!question) return res.status(400).json({ ok: false, error: 'Missing question' });
+    if (req.body.moderation_enabled !== undefined && typeof req.body.moderation_enabled !== 'boolean') return res.status(400).json({ ok: false, error: 'moderation_enabled must be a boolean' });
+    const moderationEnabled = req.body.moderation_enabled !== false;
     if (!store.length) return res.json({ ok: true, answer: "I'm not certain from the provided documents (none ingested yet).", sources: [] });
 
     const qemb = await embedOne(question);
@@ -499,24 +515,28 @@ app.post('/api/query', async function (req, res) {
 
     // ─── Model Safety Check ─────────────────────────────────────────────────
     // Run the generated answer through OpenAI's moderation endpoint before
-    // returning it. If flagged, replace the answer with a safe refusal rather
-    // than surfacing the original text to the caller.
-    let safety = { flagged: false, categories: [] };
-    try {
+    // returning it. Withhold flagged answers and answers whose check could not
+    // complete. An unavailable check must never be reported as a pass.
+    let safety = { enabled: moderationEnabled, flagged: false, categories: [], checked: false };
+    if (moderationEnabled) try {
       const mod = await openai.moderations.create({ input: answer || ' ' });
       const result = mod.results && mod.results[0];
+      if (!result || typeof result.flagged !== 'boolean') throw new Error('Invalid moderation response');
+      safety.checked = true;
       if (result && result.flagged) {
         safety.flagged = true;
         safety.categories = Object.keys(result.categories || {}).filter(k => result.categories[k]);
       }
     } catch (modErr) {
       console.error('MODERATION ERROR:', modErr);
-      // Fail closed on moderation errors: don't block the response, but record that the check didn't run.
+      // Fail closed: return a notice instead of the unchecked generated answer.
       safety.checked = false;
     }
     const safeAnswer = safety.flagged
       ? "This response was withheld because it did not pass a content safety check."
-      : answer;
+      : safety.enabled && safety.checked === false
+        ? "This response was withheld because the content safety check could not run. Please try again."
+        : answer;
 
     // ─── Source Diversity / Bias Flag ───────────────────────────────────────
     // If every retrieved chunk comes from a single source_id, the answer is
@@ -618,16 +638,10 @@ app.get('/api/highlight-proxy', async function (req, res) {
     const q   = req.query.q || '';
     if (!url || !q) return res.status(400).send('Missing url or q');
 
-    const resp = await axios.get(url, {
-      timeout: 10000,
-      maxRedirects: 5,
-      responseType: 'text',
-      validateStatus: s => s >= 200 && s < 400,
-      headers: BROWSER_HEADERS
-    });
+    const page = await pageLoader.load(String(url));
 
     const origin = new URL(url).origin + '/'; // Resolve relative asset paths (e.g. Wikipedia /w/load.php)
-    const htmlOut = injectHighlight(resp.data, q, {
+    const htmlOut = injectHighlight(page.html, q, {
       baseHref: origin,
       maxGap:   80,
       diag:     { enabled: true, mode: 'overlay' } // Set mode to 'console' to suppress the on-page overlay

@@ -9,7 +9,7 @@ module.exports = {
     description:
       "Minimal Retrieval-Augmented Generation (RAG) server supporting document ingestion, semantic search, source highlighting, and diagnostics.\n\n" +
       "**Safety & bias guardrails on every /api/query response:**\n" +
-      "- Every generated answer is run through OpenAI's moderation endpoint before being returned; flagged answers are withheld rather than shown (see the `safety` field below).\n" +
+      "- Content safety checking is enabled by default. When enabled, flagged answers and answers whose check cannot complete are withheld. Explicitly disabled checks are reported as skipped (see `safety`).\n" +
       "- Answers are flagged when grounded in a single source only, since one skewed or outdated document could otherwise appear broadly confirmed (see `source_diversity`).\n" +
       "- A standalone eval harness (`evals.js` / `evals.ts`, not an HTTP endpoint) checks refusal correctness, citation correctness, and retrieval precision against a fixed test set, and can gate CI."
   },
@@ -42,6 +42,20 @@ module.exports = {
   ],
 
   paths: {
+    "/api/page": {
+      get: {
+        tags: ["Utility"], summary: "Read a public page without model calls",
+        parameters: [{ name: "url", in: "query", required: true, schema: { type: "string", format: "uri" } }],
+        responses: { "200": { description: "Snapshot with chronological attempt metadata; raw diagnostics are fetched separately" }, "400": { description: "Invalid public address" }, "502": { description: "Website read failed; includes code and diagnostic references" }, default: { description: "Retrieval failure with code, error, retry_after and available attempts; upstream HTTP failures retain their status, and a busy reader returns 503" } }
+      }
+    },
+    "/api/page-details": {
+      get: {
+        tags: ["Diagnostics"], summary: "Read retained response details by opaque ID; sends no website request",
+        parameters: [{ name: "id", in: "query", required: true, schema: { type: "string" } }],
+        responses: { "200": { description: "Raw response as text, redacted response headers and extracted text" }, "404": { description: "Diagnostic record expired or does not exist" } }
+      }
+    },
 
     "/api/clear": {
       delete: {
@@ -201,7 +215,7 @@ module.exports = {
         tags: ["RAG"],
         summary: "Query the vector store",
         description:
-          "Performs semantic search over stored chunks and generates an answer grounded strictly in retrieved context. Every answer passes through two guardrails before being returned: a content-safety moderation check, and a source-diversity check (see the safety and source_diversity fields in the response).",
+          "Performs semantic search over stored chunks and generates a grounded answer. Content safety checking is enabled by default and can be disabled per request; source diversity is always reported. An unchecked answer is never reported as a safety pass.",
         requestBody: {
           required: true,
           content: {
@@ -212,6 +226,11 @@ module.exports = {
                 properties: {
                   question: {
                     type: "string"
+                  },
+                  moderation_enabled: {
+                    type: "boolean",
+                    default: true,
+                    description: "Set false to skip this app's extra moderation request for this question. The response reports safety.enabled=false and safety.checked=false; model restrictions are unchanged."
                   },
                   topK: {
                     type: "integer",
@@ -237,12 +256,16 @@ module.exports = {
                     },
                     answer: {
                       type: "string",
-                      description: "The grounded answer. If the safety check flagged it, this is replaced with a withheld-content notice instead of the original text."
+                      description: "The grounded answer. When moderation is enabled, flagged answers and answers whose check cannot complete are replaced with a notice. If explicitly disabled, the answer is returned with safety.enabled=false and safety.checked=false."
                     },
                     safety: {
                       type: "object",
                       description: "Result of running the answer through OpenAI's moderation endpoint before returning it.",
                       properties: {
+                        enabled: {
+                          type: "boolean",
+                          description: "Whether the user enabled this app's additional moderation check for this request. Defaults to true."
+                        },
                         flagged: {
                           type: "boolean",
                           description: "True if the moderation check flagged this answer. When true, `answer` is replaced with a withheld-content message rather than the original text."
@@ -254,7 +277,7 @@ module.exports = {
                         },
                         checked: {
                           type: "boolean",
-                          description: "Present and false only if the moderation call itself errored out. The system fails closed on moderation errors: it does not block the response, but records that the check didn't actually run."
+                          description: "True only when moderation completed with a valid result. If enabled=true and checked=false, the original answer is withheld with a retry notice. If enabled=false, the check was intentionally skipped and the answer is labeled unchecked."
                         }
                       }
                     },

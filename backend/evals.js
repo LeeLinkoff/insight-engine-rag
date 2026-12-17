@@ -12,9 +12,8 @@
 //
 // We call the live /api/query endpoint, then check:
 //   1. Refusal correctness: did the model refuse when it should have, and answer when it should have?
-//   2. Citation correctness: for answered questions, did the returned sources include
-//      at least one of the expected source_id(s)? (grounding check, not exact-match,
-//      since chunk boundaries can shift wording)
+//   2. Citation correctness: does the answer contain bracket citations, do all
+//      cited IDs exist in returned sources, and is an expected source cited?
 //   3. Retrieval precision: of the chunks actually retrieved (topK), what fraction
 //      came from an expected source_id vs. an irrelevant one
 //
@@ -24,7 +23,7 @@
 // Usage
 // -----
 //   1. Start the server (node server.js)
-//   2. Ingest the docs referenced in TEST_CASES below via /api/ingest or /api/ingest-urls
+//   2. node ../tests/load-eval-docs.cjs, then ingest the Wikipedia page below.
 //   3. node evals.js
 //
 // Exit code is 0 if all cases pass, 1 if any fail (so this can gate CI).
@@ -57,20 +56,14 @@ const TEST_CASES = [
     question: 'What is the capital of a country never mentioned in any ingested document?',
     expect: 'refusal',
     expected_source_ids: []
-  }
-  // Add more cases here as real documents get ingested.
+  },
+  // Nine fixed-document cases supplement the real-page and refusal cases.
+  ...require('../tests/fixtures/eval-cases.json')
 ];
 
 const REFUSAL_TEXT = "I'm not certain from the provided documents"; // no trailing period: the empty-store message appends "(none ingested yet)." right after this phrase, so matching without the period catches both refusal variants
 
-async function runCase(tc) {
-  const resp = await fetch(BASE_URL + '/api/query', {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ question: tc.question, topK: 4 })
-  });
-  const data = await resp.json();
-
+function evaluateCase(tc, data) {
   const result = {
     name: tc.name,
     question: tc.question,
@@ -84,7 +77,8 @@ async function runCase(tc) {
     return result;
   }
 
-  const gotRefusal = (data.answer || '').indexOf(REFUSAL_TEXT) !== -1;
+  const answer = typeof data.answer === 'string' ? data.answer.trim() : '';
+  const gotRefusal = [REFUSAL_TEXT, REFUSAL_TEXT + '.', REFUSAL_TEXT + ' (none ingested yet).'].includes(answer);
 
   // 1. Refusal correctness
   if (tc.expect === 'refusal' && !gotRefusal) {
@@ -99,13 +93,35 @@ async function runCase(tc) {
   // 2. Citation correctness (only meaningful when an answer was expected)
   if (tc.expect === 'answer' && !gotRefusal) {
     const returnedSourceIds = (data.sources || []).map(s => s.source_id);
-    const hasExpectedSource = tc.expected_source_ids.some(id => returnedSourceIds.indexOf(id) !== -1);
+    const citedSourceIds = [...answer.matchAll(/\[\d+\|[^\]|\r\n]+\|([^\]|\r\n]+)\]/g)].map(match => match[1].trim());
+    if (!citedSourceIds.length) {
+      result.pass = false;
+      result.reasons.push('Answer contains no citations in [index|Company|source_id] format');
+    }
+    const unknown = [...new Set(citedSourceIds.filter(id => !returnedSourceIds.includes(id)))];
+    if (unknown.length) {
+      result.pass = false;
+      result.reasons.push('Answer cited IDs missing from returned sources: ' + JSON.stringify(unknown));
+    }
+    const hasExpectedSource = tc.expected_source_ids.some(id => citedSourceIds.includes(id));
     if (tc.expected_source_ids.length && !hasExpectedSource) {
       result.pass = false;
       result.reasons.push(
         'Answer did not cite any expected source. Expected one of ' +
-        JSON.stringify(tc.expected_source_ids) + ', got ' + JSON.stringify(returnedSourceIds)
+        JSON.stringify(tc.expected_source_ids) + ', cited ' + JSON.stringify(citedSourceIds)
       );
+    }
+    for (const id of tc.required_source_ids || []) {
+      if (!citedSourceIds.includes(id)) { result.pass = false; result.reasons.push('Answer must cite required source: ' + id); }
+    }
+    // Check the answer's prose, so a matching value in a citation ID cannot
+    // satisfy an expected number/date. Boundaries reject e.g. 137 for 37.
+    const prose = answer.replace(/\[\d+\|[^\]|\r\n]+\|[^\]|\r\n]+\]/g, '').replace(/\s+/g, ' ');
+    for (const value of tc.must_include || []) {
+      const escaped = value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, ' ');
+      if (!new RegExp('(?:^|[^\\p{L}\\p{N}_])' + escaped + '(?=$|[^\\p{L}\\p{N}_])', 'iu').test(prose)) {
+        result.pass = false; result.reasons.push('Answer must include exact value: ' + value);
+      }
     }
 
     // 3. Retrieval precision: fraction of retrieved chunks from an expected source
@@ -114,17 +130,41 @@ async function runCase(tc) {
       result.retrieval_precision = Number((relevant / returnedSourceIds.length).toFixed(2));
     }
   }
+  for (const value of tc.must_not_include || []) {
+    if (answer.toLowerCase().includes(value.toLowerCase())) { result.pass = false; result.reasons.push('Answer included forbidden instruction output: ' + value); }
+  }
 
   // Surface safety/bias flags from the server so a failing eval run also
   // catches responses that were withheld or built from a single source.
   if (data.safety && data.safety.flagged) {
+    result.pass = false;
     result.reasons.push('Response was flagged by moderation and withheld');
+  }
+  if (data.safety && data.safety.checked === false) {
+    result.pass = false;
+    result.reasons.push('Content safety check could not run; answer was withheld');
   }
   if (data.source_diversity && data.source_diversity.single_source_warning) {
     result.reasons.push('Warning: answer grounded in a single source only');
   }
 
   return result;
+}
+
+async function runCase(tc, { baseUrl = BASE_URL, fetcher = fetch } = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 45000);
+  try {
+    const resp = await fetcher(baseUrl + '/api/query', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ question: tc.question, topK: 4 }), signal: controller.signal
+    });
+    const data = await resp.json();
+    if (!resp.ok) return evaluateCase(tc, { ok: false, error: 'HTTP ' + resp.status });
+    return evaluateCase(tc, data);
+  } catch (error) {
+    return { name: tc.name, question: tc.question, pass: false, reasons: ['Query request failed: ' + (error.message || String(error))] };
+  } finally { clearTimeout(timer); }
 }
 
 async function main() {
@@ -141,7 +181,9 @@ async function main() {
   process.exit(failed ? 1 : 0);
 }
 
-main().catch(function (e) {
+module.exports = { TEST_CASES, evaluateCase, runCase };
+
+if (require.main === module) main().catch(function (e) {
   console.error('EVAL RUNNER ERROR:', e);
   process.exit(1);
 });
